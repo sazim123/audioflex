@@ -35,12 +35,37 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;26.1.10909125" "cmake;3.22.1"
 
+      # দ্রুত যাচাই: NDK-র আসল কম্পাইলারে C++ ফাইলগুলো আগে আলাদা কম্পাইল — ভুল থাকলে এখানেই ছোট করে দেখাবে
+      - name: Quick C++ check with the real NDK compiler
+        run: |
+          NDK="${ANDROID_HOME}/ndk/26.1.10909125"
+          CXX="${NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          cd voice/app/src/main/cpp
+          for f in vc_dsp.cpp audio_engine.cpp jni_bridge.cpp; do
+            echo "== $f"
+            "$CXX" -std=c++17 -Wall -Wextra -fsyntax-only "$f" 2>&1 | tee -a ../../../../../cpp_check.log || true
+          done
+          echo "=== C++ errors (if any) ==="
+          grep -nE "error" ../../../../../cpp_check.log | head -40 || true
+
       - name: Build debug APK
+        id: build
+        shell: bash
         working-directory: voice
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      # ব্যর্থ হলে ভুলের লাইনগুলো এখানে (একদম নিচে) আলাদা করে দেখায়
+      - name: Show errors only (on failure)
+        if: failure()
+        working-directory: voice
+        run: |
+          echo "=================== ERRORS ==================="
+          grep -nE "error:|error\b.*\.(cpp|h|kt|xml)|e: file|What went wrong|FAILED:|undefined (reference|symbol)|ld\.lld|Execution failed" build.log | head -80 || true
+          echo "=================== (end) ==================="
 
       - uses: actions/upload-artifact@v4
         with:
           name: AudioFlexVoice-APK
           path: voice/app/build/outputs/apk/debug/*.apk
-          
